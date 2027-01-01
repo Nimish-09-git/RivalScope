@@ -95,3 +95,48 @@ test("Ollama adapter accepts only a valid candidate index", async () => {
   await assert.rejects(choose(input, mock(99)));
   await assert.rejects(choose(input, mock("0")));
 });
+import { command, profiles, tournament, modelInput } from "./research.js";
+import { evidence } from "./evidence.js";
+test("command recognises several events and Indian denominations", () => {
+  const parsed = command(
+    "seven competing smartphone companies with ₹1 crore for 24 months, recession in month eight and supply shortage in month twelve",
+    c,
+  );
+  assert.deepEqual(
+    [parsed.count, parsed.capital, parsed.months, parsed.events],
+    [7, 10000000, 24, { 8: "Recession", 12: "Supply squeeze" }],
+  );
+  assert.throws(() => command("7 firms for 4 months, recession month 8", c));
+});
+test("risk changes target inventory, invalid values are refused", () => {
+  const cfg = { ...c, profiles: profiles(5) };
+  cfg.profiles[0].risk = 0;
+  const low = step(cfg, []).rows[0].stock;
+  cfg.profiles[0].risk = 100;
+  assert.ok(step(cfg, []).rows[0].stock > low);
+  cfg.profiles[0].risk = -1;
+  assert.throws(() => validate(cfg));
+});
+test("rank rotation preserves feasibility and recorded choices reproduce the ledger", () => {
+  let h = [];
+  for (const r of evidence.history) {
+    const a = r.rows[0],
+      option = modelInput(evidence.config, h, 0).options[a.pick];
+    assert.equal(a.plannerRank, option.plannerRank);
+    const next = step(evidence.config, h, { 0: option });
+    assert.deepEqual(
+      next.rows.map((x) => x.cash),
+      r.rows.map((x) => x.cash),
+    );
+    h.push(next);
+  }
+});
+test("matched trials are repeatable and compare three strategies", () => {
+  const a = tournament(c, 3);
+  assert.deepEqual(a, tournament(c, 3));
+  assert.equal(a.flat().length, 9);
+});
+test("shock comparisons keep underlying demand draws paired", () => {
+  const regular = environment({ ...c, events: { 4: "Stable" } }, 4);
+  assert.ok(Math.abs(environment(c, 4).buyers - regular.buyers * 1.55) < 1.5);
+});

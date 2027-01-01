@@ -1,12 +1,25 @@
+![RivalScope · Multi-agent strategy lab](banner.svg)
+
 # RivalScope
 
-**A multi-agent strategy lab for simulated Indian markets.** Run five to ten competing firms, take over one business, then replay a pricing decision while the other companies adapt.
+[**Open the live simulator**](https://rivalscope-lab.vercel.app) · [Technical guide](GUIDE.md) · [Recorded model decisions](evidence.js) · [Tests](market.test.js)
 
-![Runtime](https://img.shields.io/badge/Node.js-22%2B-97d983) ![Dependencies](https://img.shields.io/badge/runtime_dependencies-0-89a5fc) ![Markets](https://img.shields.io/badge/markets-3-f3a55b)
+A market simulator for comparing human decisions, language-model choices and numerical planning. Compete on price, production and promotion across three fictional Indian markets. Replay a decision and see how rivals respond.
 
-## Try it locally
+![RivalScope product walkthrough](demo.gif)
 
-With Node.js 22 or newer, open a terminal and run
+## Try a 60-second experiment
+
+1. Open **Explore demo**. Look at monthly profit during the supply squeeze in month six.
+2. Open **Scenario lab**. Select M6 and Voltis. Compare the three final cash balances. Demand and cost draws are identical across branches.
+3. Open **Research** and run 60 trials. Does discounting still help when external conditions change?
+4. Check **Agents** for the decisions behind the result and **Reports** for a printable brief.
+
+The hosted app runs in your browser. It includes a recorded Qwen experiment. Live model inference runs on your machine with Ollama. The UI identifies numerical fallbacks.
+
+## Local setup
+
+Requires Node.js 22 or newer. No npm dependencies.
 
 ```sh
 git clone https://github.com/Nimish-09-git/RivalScope.git
@@ -14,64 +27,48 @@ cd RivalScope
 npm start
 ```
 
-Open [127.0.0.1:4173](http://127.0.0.1:4173). No packages or API keys required. Run `npm run build` for a portable offline copy in `dist/RivalScope.html`. The server is required only for local model calls or serving the modular source.
+Visit [127.0.0.1:4173](http://127.0.0.1:4173). For model decisions, install Ollama, start its service and run `ollama pull qwen2.5:0.5b`. Choose **New simulation → Arena**. Your choices control Voltis, Kairo consults Qwen and the remaining firms plan numerically. **Ollama** mode gives two firms independent model requests. Change OLLAMA_MODEL to use another installed model.
 
-### A 60-second experiment
+| Command | Purpose |
+| --- | --- |
+| npm test | Run 13 tests, including settlement and recorded decision replay |
+| npm run benchmark | Run 270 matched simulations |
+| npm run build | Create dist/RivalScope.html for portable offline use |
+| node record.js | Replace the saved six-round evidence with a fresh local Ollama run |
 
-1. The initial sample opens at month 8 of an electric scooter market. Switch the chart from Revenue to Profit. Inspect the supply squeeze in month 6.
-2. Select **Scenario lab**, choose Voltis and M6. Compare the ending cash under a 10% price cut, the planner price and a 10% increase. All three trajectories use the same external conditions.
-3. Open **Agents** and inspect Kairo's sales and spending. Does its volume objective lead to more cash?
-4. Start a new **Founder** simulation to run Voltis. Set a market event, submit your price, output and promotion, and compete on ending cash. Export the ledger before replacing a run.
-
-## How agents work
+## How decisions work
 
 ```mermaid
 flowchart TD
-  A[Seed and scheduled shocks] --> B[Market conditions]
-  B --> C[Independent planners]
-  H[Previous public results] --> C
-  C --> D[Rank feasible plans]
-  D --> E[Planner, founder or local model]
-  E --> F[Simultaneous settlement]
+  A[Seed and events] --> B[Current conditions]
+  B --> C[Independent company planners]
+  H[Observed history] --> C
+  C --> D[Rank affordable plans]
+  D --> E[Model or numerical selection]
+  U[Founder decision] --> F[Simultaneous settlement]
+  E --> F
   F --> H
-  H --> G[Dashboard and branch experiments]
+  H --> G[Reports and timeline branches]
 ```
 
-- **Memory** uses up to three months of rival pricing and an adjustment from the firm's own forecast error. The latest run persists in browser storage when available.
-- **Planning** searches nine price levels and five advertising budgets plus an idle action. Firms pursue balanced growth, sales volume, premium positioning, cash preservation or brand investment. Profiles repeat beyond five companies.
-- **Settlement** allocates buyers according to brand strength, relative price and promotion. Some buyers leave. Sales are capped by production, and surplus returns 75% of cost. Cash changes by sales plus recovery minus production and promotion. No firm sees a rival's same-month move.
-- **Counterfactuals** preserve the run before the selected month. They adjust the chosen firm's planned price every subsequent month within price limits. Every firm replans. Branches use numerical planners even if the original run used a human or model.
-- **Quick setup** recognizes specific phrases such as “7 firms, 14 months, 40 lakh, recession month 7”. Review parsed fields before starting.
+The planner evaluates 45 price and promotion combinations and an idle option. The language model can choose only from up to four validated candidates. It cannot assign itself sales or cash. The agent records the choice, its short intent label, the actual outcome and forecast error inputs. An unavailable model triggers a visible fallback. Numerical planners use rolling price estimates, recent demand error and configurable objectives.
 
-### Optional Ollama mode
+![Simulator dashboard](dashboard.png)
 
-With Ollama installed and running locally, run `ollama pull llama3.2:3b` and select Ollama in New simulation. Set the OLLAMA_MODEL environment variable before starting Node to use another installed model. The adapter calls the loopback generate endpoint. Voltis delegates selection among up to four vetted plans to the model. The engine validates the index, logs the summary and retains control of accounting. Invalid or unavailable responses trigger a visible planner fallback and pause autoplay. Other companies remain autonomous numerical planners. The tests use a mock response.
+## Measured results
 
-## Evaluation
+Mean simulated annual profit in rupees, with 30 paired seeds per sector. Each run substitutes one policy for Voltis while its competitors adapt.
 
-Run `npm test` and `npm run benchmark`. The benchmark runs 270 twelve-month simulations across three sectors and 30 matched seeds. Each policy controls Voltis, with four adapting rivals. Both baselines produce a fixed quantity subject to affordability and spend 3.5% of the promotion scale. The discount policy charges 90% of the reference price.
-
-| Market | Planner mean profit | Fixed price | Discount | Planner beats both |
+| Sector | Planner | Fixed | Discount | Planner beats both |
 | --- | ---: | ---: | ---: | ---: |
-| Electric scooters | ₹90,06,807 | ₹85,41,617 | ₹74,07,050 | 25/30 |
-| Smartphones | ₹91,01,526 | ₹88,33,097 | ₹89,23,407 | 15/30 |
-| Running shoes | ₹94,50,585 | ₹62,78,134 | ₹96,50,010 | 8/30 |
+| Electric scooters | ₹89,73,594 | ₹86,11,252 | ₹73,75,735 | 21/30 |
+| Smartphones | ₹90,79,770 | ₹87,61,656 | ₹89,32,765 | 15/30 |
+| Running shoes | ₹94,09,387 | ₹62,45,770 | ₹96,06,444 | 5/30 |
 
-The discount policy wins on average for shoes. This model gives shoes wider unit margins, which leaves more room for discounting. The experiment changes pricing, inventory and promotion together, so it cannot isolate a single cause. The benchmark does not evaluate LLM quality.
+The planner wins most often in scooters. The discount baseline earns more on average in shoes. These experiments change pricing, advertising and inventory together. They do not isolate the effect of agent memory or evaluate the language model. The model trace is a separate six-round integration experiment. Its small sample and possible selection-order bias limit conclusions.
 
 ## Limits
 
-All data, companies, shocks and coefficients are synthetic. India is represented through currency, scenarios and assumptions. This is an educational experiment without empirical calibration. It omits fixed expenses, taxes, debt and repeat purchases. There is no real-money trading or business forecasting. The local server is designed for a single user.
+Data and demand coefficients are synthetic. Firms have equal opening cash, unsold units are liquidated, and fixed costs, taxes, borrowing and repeat purchases are omitted. India supplies the market context, denominations and event examples. This is a teaching and experimentation tool. No business forecasts or investment recommendations.
 
-## Project map
-
-| File | Responsibility |
-| --- | --- |
-| market.js | Seeded conditions, policies, accounting and timeline forks |
-| ui.js, style.css, index.html | Dashboard, controls, charts and browser persistence |
-| server.js | Local static server and optional Ollama adapter |
-| market.test.js | Reproducibility, conservation, boundaries and adapter tests |
-| benchmark.js | Matched-seed policy evaluation |
-| build.js | Standalone HTML packaging |
-
-Built by Nimish Deshmukh.
+Created by Nimish Deshmukh.

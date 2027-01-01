@@ -1,4 +1,5 @@
 import {
+  goals,
   sectors,
   firms,
   shocks,
@@ -11,6 +12,14 @@ import {
   step,
   branch,
 } from "./market.js";
+import {
+  command,
+  profiles,
+  summarize,
+  tournament,
+  modelInput,
+} from "./research.js";
+import { evidence } from "./evidence.js";
 const $ = (id) => document.getElementById(id);
 const palette = [
   "#adf78e",
@@ -53,10 +62,28 @@ const signed = (n) =>
   (n > 0 ? "+" : "") +
   fmt(n) +
   "</span>";
-const nav = ["Overview", "Agents", "Scenario lab", "History"];
+const nav = [
+  "Overview",
+  "Agents",
+  "Scenario lab",
+  "History",
+  "Research",
+  "Analytics",
+  "Reports",
+  "Command",
+];
+let archive = [],
+  question = "",
+  answer = "",
+  insight = "",
+  results = null;
+try {
+  archive = JSON.parse(localStorage.getItem("rs-runs") || "[]");
+} catch {}
+const local = ["localhost", "127.0.0.1"].includes(location.hostname);
 let c = structuredClone(defaults),
   h = [],
-  page = 0,
+  page = location.hash === "#demo" ? 0 : 8,
   metric = "Revenue",
   running = false,
   busy = false,
@@ -84,7 +111,13 @@ try {
 }
 function dialog(title, html) {
   running = false;
-  $("run").textContent = finished() ? "New run" : "▶ Run";
+  $("next").disabled =
+    busy || finished() || ["Arena", "Founder"].includes(mode);
+  $("run").textContent = finished()
+    ? "New run"
+    : ["Founder", "Arena"].includes(mode)
+      ? "Set decision"
+      : "▶ Run";
   $("modalTitle").textContent = title;
   $("body").innerHTML = html;
   $("modal").showModal();
@@ -539,6 +572,21 @@ function historyView() {
   );
 }
 function render() {
+  document.body.classList.toggle("landing", page === 8);
+  $("full").textContent = document.fullscreenElement
+    ? "Exit full screen"
+    : "⛶ Full screen";
+  $("ticker").textContent = h.length
+    ? "M" +
+      h.length +
+      "   /   " +
+      last().shock +
+      "   •   " +
+      last()
+        .rows.map((a) => a.name + "  " + cash(a.price) + "  " + pct(a.share))
+        .join("     •     ")
+    : "New market   /   Decisions pending";
+
   $("nav").innerHTML = nav
     .map(
       (n, i) =>
@@ -591,15 +639,26 @@ function render() {
       ? "New run"
       : running
         ? "Ⅱ Pause"
-        : mode === "Founder"
+        : ["Founder", "Arena"].includes(mode)
           ? "Set decision"
           : "▶ Run";
-  $("next").disabled = busy || finished() || running || mode === "Founder";
+  $("next").disabled =
+    busy || finished() || running || ["Founder", "Arena"].includes(mode);
   $("setup").disabled = busy;
   $("run").disabled = busy;
   $("content").innerHTML =
     (warning ? '<div class="notice">' + warning + "</div>" : "") +
-    [overview, agents, lab, historyView][page]();
+    [
+      overview,
+      agentPage,
+      lab,
+      ledger,
+      research,
+      analytics,
+      report,
+      commandCenter,
+      landing,
+    ][page]();
   if ($("metric"))
     $("metric").onchange = (e) => {
       metric = e.target.value;
@@ -621,12 +680,17 @@ function render() {
   }
 }
 document.onclick = (e) => {
-  const d = e.target.closest("button")?.dataset;
+  const d = e.target.closest(
+    "[data-action],[data-page],[data-month],[data-firm]",
+  )?.dataset;
   if (!d) return;
   if (d.page !== undefined) {
+    running = false;
     page = +d.page;
+    window.scrollTo(0, 0);
     render();
   }
+  if (d.action && !busy) act(d.action);
   if (d.firm !== undefined && !busy) inspect(+d.firm);
   if (d.month !== undefined && !busy) {
     running = false;
@@ -645,95 +709,102 @@ function changeShock() {
   );
   $("apply").onclick = () => {
     c.events[m] = $("event").value;
+    results = null;
     demo = false;
     $("modal").close();
     save();
     render();
   };
 }
-function setup() {
+function setup(initial) {
+  if (busy) return;
+  const base = initial?.sector
+    ? initial
+    : { ...c, events: {}, profiles: c.profiles || profiles(c.count) };
   dialog(
-    "New simulation",
-    '<form id="config"><p>Replace this run with a fresh market. Export first to keep your ledger.</p><label>Quick setup · supported phrases<input id="prompt" placeholder="5 firms, 12 months, 50 lakh, recession month 6"></label><button type="button" id="parse">Fill settings from text</button><small id="feedback"></small><label>Industry<select id="industry">' +
-      opts(Object.keys(sectors), c.sector) +
-      '</select></label><div class="row"><label>Companies<input type="number" id="count" min="5" max="10" required value="' +
-      c.count +
-      '"></label><label>Months<input type="number" id="months" min="3" max="36" required value="' +
-      c.months +
-      '"></label></div><div class="row"><label>Capital per firm (₹ lakh)<input required type="number" min="10" max="1000" id="money" value="' +
-      c.capital / 100000 +
-      '"></label><label>Seed<input required type="number" min="1" max="99999" id="seed" value="' +
-      c.seed +
-      '"></label></div><div class="row"><label>Scheduled event<select id="scheduled">' +
-      opts(["None", ...Object.keys(shocks)], "Supply squeeze") +
-      '</select></label><label>Month<input required type="number" min="1" max="36" id="when" value="' +
-      Math.min(6, c.months) +
-      '"></label></div><label>Control<select id="mode">' +
-      opts(["Observer", "Founder", "Ollama"], mode) +
-      '</select></label><p>Observer runs all firms. Founder puts you in charge of Voltis. Ollama lets a local model choose Voltis plans via the included server. Other firms always use their own planners.</p><p class="minus" id="error"></p><button class="primary">Start fresh</button></form>',
+    "Configure simulation",
+    `<form id="config">
+ <p>Your current run will be archived in this browser.</p>
+ <label>Industry<select id="industry">${opts(Object.keys(sectors), base.sector)}</select></label>
+ <div class="row"><label>Companies<input id="count" type="number" min="5" max="10" value="${base.count}" required></label><label>Months<input id="months" type="number" min="3" max="36" value="${base.months}" required></label></div>
+ <div class="row"><label>Capital per firm · ₹ lakh<input id="money" type="number" min="10" max="1000" step=".01" value="${base.capital / 1e5}" required></label><label>Seed<input id="seed" type="number" min="1" max="99999" value="${base.seed}" required></label></div>
+ <label>Control<select id="mode">${opts(["Observer", "Founder", "Arena", "Ollama"], mode)}</select></label><p id="explain"></p>
+ <h3>Scheduled events</h3><div id="calendar"></div><button type="button" id="addEvent">+ Schedule event</button>
+ <details><summary>Company goals, risk and aggression</summary><div id="profiles"></div></details>
+ <p class="minus" id="error"></p><button class="primary">Start simulation</button></form>`,
   );
-  $("parse").onclick = () => {
-    const s = $("prompt")
-      .value.toLowerCase()
-      .replace(/\bfive\b/g, "5")
-      .replace(/\bsix\b/g, "6")
-      .replace(/\btwelve\b/g, "12");
-    let matched = [];
-    for (const [id, re] of Object.entries({
-      count: /(\d+)\s*(?:companies|firms)/,
-      months: /(\d+)\s*months/,
-      money: /(\d+)\s*lakh/,
-      when: /month\s*(\d+)/,
-      seed: /seed\s*(\d+)/,
-    })) {
-      const v = s.match(re);
-      if (v) {
-        $(id).value = v[1];
-        matched.push(id);
-      }
-    }
-    for (const [id, values] of [
-      ["industry", Object.keys(sectors)],
-      ["scheduled", Object.keys(shocks)],
-    ]) {
-      const v =
-        values.find((x) => s.includes(x.toLowerCase().replace(/s$/, ""))) ||
-        (id === "scheduled" && s.includes("shortage")
-          ? "Supply squeeze"
-          : id === "industry" && s.includes("scooter")
-            ? "Electric scooters"
-            : "");
-      if (v) {
-        $(id).value = v;
-        matched.push(id);
-      }
-    }
-    $("feedback").textContent =
-      " Updated " + matched.length + " fields. Review all values.";
+  const showMode = () => {
+    $("explain").textContent = {
+      Observer: "Watch all firms adapt automatically.",
+      Founder: "Set price, stock and promotion for Voltis each month.",
+      Arena:
+        "Run Voltis against a language model at Kairo and autonomous planners. Without the local server, Kairo uses a labelled fallback.",
+      Ollama:
+        "Voltis and Kairo each consult the local model. Requires npm start and Ollama for live decisions.",
+    }[$("mode").value];
   };
-  $("config").onsubmit = (e) => {
-    e.preventDefault();
-    const name = $("scheduled").value,
-      m = +$("when").value;
+  $("mode").onchange = showMode;
+  showMode();
+  function add(m = 1, name = "Recession") {
+    const row = document.createElement("div");
+    row.className = "row";
+    row.innerHTML = `<label>Month<input type="number" min="1" max="36" required value="${m}"></label><label>Event<select>${opts(Object.keys(shocks), name)}</select></label><button type="button" aria-label="Remove event" style="width:38px">×</button>`;
+    row.querySelector("button").onclick = () => row.remove();
+    $("calendar").append(row);
+  }
+  Object.entries(base.events).forEach(([m, name]) => add(m, name));
+  $("addEvent").onclick = () => add(Math.min(+$("months").value, 6));
+  const prof = profiles(10).map((v, i) => base.profiles?.[i] || v);
+  $("profiles").innerHTML = prof
+    .map(
+      (p, i) =>
+        `<section><hr><b>${firms[i]}</b><select aria-label="Goal for ${firms[i]}">${opts(goals, p.goal)}</select><div class="row"><label>Risk<input type="range" value="${p.risk}"></label><label>Aggression<input type="range" value="${p.aggression}"></label></div></section>`,
+    )
+    .join("");
+  $("count").oninput = () =>
+    Array.from($("profiles").children).forEach(
+      (r, i) => (r.hidden = i >= +$("count").value),
+    );
+  $("count").oninput();
+  $("config").onsubmit = (ev) => {
+    ev.preventDefault();
     try {
+      const events = {};
+      for (const item of $("calendar").children) {
+        const m = +item.querySelector("input").value;
+        if (events[m]) throw Error("Duplicate event month");
+        events[m] = item.querySelector("select").value;
+      }
+      const count = +$("count").value;
+      const strategies = Array.from($("profiles").children)
+        .slice(0, count)
+        .map((r) => ({
+          goal: r.querySelector("select").value,
+          risk: +r.querySelectorAll("input")[0].value,
+          aggression: +r.querySelectorAll("input")[1].value,
+        }));
       const conf = validate({
-        count: +$("count").value,
+        sector: $("industry").value,
         months: +$("months").value,
         seed: +$("seed").value,
-        capital: +$("money").value * 1e5,
-        sector: $("industry").value,
-        events: name === "None" ? {} : { [m]: name },
+        count,
+        capital: Math.round(+$("money").value * 1e5),
+        profiles: strategies,
+        events,
       });
-      if ($("mode").value === "Ollama" && location.protocol === "file:")
-        throw Error("Open the project with npm start for Ollama mode.");
+      archiveRun();
       c = conf;
-      mode = $("mode").value;
       h = [];
-      page = 0;
-      warning = "";
+      mode = $("mode").value;
+      running = false;
       demo = false;
+      page = 0;
       fork = 1;
       firm = 0;
+      warning = "";
+      insight = "";
+      answer = "";
+      results = null;
       $("modal").close();
       save();
       render();
@@ -792,36 +863,46 @@ function founder() {
 async function advance(overrides = {}) {
   if (busy || finished()) return;
   warning = "";
-  if (mode === "Ollama") {
+  if (["Ollama", "Arena"].includes(mode)) {
     busy = true;
     render();
-    const e = environment(c, h.length + 1),
-      p = plan(c, h, e, 0);
-    try {
-      const r = await fetch("/decide", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...p,
-          market: e,
-          history: h.slice(-3).map((r) => r.rows[0]),
-        }),
-        signal: AbortSignal.timeout(65000),
-      });
-      if (!r.ok) throw Error();
-      const { pick, summary } = await r.json();
-      if (!Number.isInteger(pick) || !p.options[pick]) throw Error();
-      overrides[0] = { ...p.options[pick], source: "Ollama", summary };
-    } catch {
-      warning =
-        "Local model unavailable or invalid. Voltis used the numerical planner this month. Check Ollama and the model name before retrying.";
-      overrides[0] = { source: "Fallback" };
-      running = false;
+    for (const i of mode === "Arena" ? [1] : [0, 1]) {
+      const p = modelInput(c, h, i);
+      try {
+        if (!local) throw Error();
+        const r = await fetch("/decide", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(p),
+          signal: AbortSignal.timeout(95000),
+        });
+        if (!r.ok) throw Error();
+        const result = await r.json();
+        if (!Number.isInteger(result.pick) || !p.options[result.pick])
+          throw Error();
+        overrides[i] = {
+          ...p.options[result.pick],
+          source: "Ollama",
+          pick: result.pick,
+          summary: result.summary,
+          model: result.model,
+        };
+      } catch {
+        warning =
+          "Model unavailable. Affected decisions are marked Fallback and excluded from live model claims. Run npm start with Ollama for live selection.";
+        overrides[i] = { source: "Fallback" };
+        running = false;
+      }
     }
     busy = false;
   }
+  insight = "";
+  answer = "";
   h.push(step(c, h, overrides));
-  if (finished()) running = false;
+  if (finished()) {
+    running = false;
+    archiveRun();
+  }
   save();
   render();
 }
@@ -835,7 +916,7 @@ function loop() {
 }
 $("run").onclick = () => {
   if (finished()) return setup();
-  if (mode === "Founder") return founder();
+  if (["Founder", "Arena"].includes(mode)) return founder();
   running = !running;
   render();
   loop();
@@ -856,6 +937,445 @@ $("export").onclick = () => {
 $("method").onclick = () =>
   dialog(
     "How RivalScope works",
-    "<p>Run a fictional Indian market, or start in Founder mode and try to finish with the most cash. Orange timeline marks indicate market events. Click a month to branch from it.</p><h3>Observe → plan → act → adapt</h3><p>Each firm estimates rival prices from the last three months, adjusts demand using its own forecast error and evaluates 45 price and promotion combinations. Strategies reward volume, premium pricing, cash preservation, brand or a balance. The optional local LLM chooses among the top four for Voltis.</p><h3>What drives sales?</h3><p>Lower prices, brand memory and advertising attract buyers. Some visitors leave. Sales cannot exceed production. Surplus stock returns 75% of its cost. Market share uses units sold.</p><p>All assumptions are synthetic. The simulator omits debt, taxes, fixed costs and real consumer data. It teaches trade-offs and cannot forecast an actual business.</p>",
+    "<p>Run a fictional Indian market, or start in Founder mode and try to finish with the most cash. Orange timeline marks indicate market events. Click a month to branch from it.</p><h3>Observe → plan → act → adapt</h3><p>Each firm estimates rival prices from the last three months, adjusts demand using its own forecast error and evaluates 45 price and promotion combinations. Strategies reward volume, premium pricing, cash preservation, brand or a balance. In Ollama mode, two firms each choose among up to four feasible plans via a local LLM. In Arena mode, only Kairo consults it.</p><h3>What drives sales?</h3><p>Lower prices, brand memory and advertising attract buyers. Some visitors leave. Sales cannot exceed production. Surplus stock returns 75% of its cost. Market share uses units sold.</p><p>All assumptions are synthetic. The simulator omits debt, taxes, fixed costs and real consumer data. It teaches trade-offs and cannot forecast an actual business.</p>",
   );
+const action = (id, text, cls = "") =>
+  '<button class="' + cls + '" data-action="' + id + '">' + text + "</button>";
+const link = (id, text, cls = "") =>
+  '<button class="' + cls + '" data-page="' + id + '">' + text + "</button>";
+const total = (arr, k) => arr.reduce((s, a) => s + a[k], 0);
+const summary = () => rows().map((_, i) => summarize(h, i));
+function landing() {
+  const sample = [];
+  while (sample.length < 12) sample.push(step(defaults, sample));
+  return `<section class="hero"><div><span class="eyebrow plus">INDIA &nbsp; / &nbsp; MULTI-AGENT SIMULATOR</span>
+ <h1>One market.<br><em>Rival strategies.</em></h1><p>Take the lead at a fictional company. Set prices, weather a supply shock and replay the decision that changed your margins.</p>
+ <div class="actions">${link(0, demo ? "Explore demo →" : "Resume market →", "primary")}${link(7, "Command centre")}</div></div>
+ <article class="showcase"><div class="row"><span class="eyebrow">Electric scooters &nbsp; / &nbsp; 12 months</span><span class="badge">Sample</span></div>
+ <div class="big">${fmt(total(sample, "revenue"))} <small>market sales</small></div>
+ ${chart(
+   [0, 1, 2].map((i) => sample.map((r) => r.rows[i].revenue)),
+   firms.slice(0, 3),
+   fmt,
+ )}
+ </article></section>
+ <div class="trio">${[
+   [
+     "01",
+     "Take control",
+     "Run Voltis against adaptive rivals and aim for the highest closing cash balance.",
+     "Start founder mode",
+     "founder",
+   ],
+   [
+     "02",
+     "Replay a decision",
+     "Compare three pricing policies under the same demand and cost shocks.",
+     "Open scenario lab",
+     "lab",
+   ],
+   [
+     "03",
+     "Challenge the planner",
+     "Measure performance against fixed prices or inspect recorded model decisions.",
+     "Open research",
+     "research",
+   ],
+ ]
+   .map(
+     ([n, t, b, label, id]) =>
+       `<article><span class="eyebrow plus">${n} /</span><h2>${t}</h2><p>${b}</p>${action(id, label + " ↗", "link")}</article>`,
+   )
+   .join("")}</div>
+ <p>Fictional companies · Browser-local history · No account required</p>`;
+}
+function archiveRun() {
+  if (!h.length) return;
+  const item = structuredClone({ c, h, mode, demo });
+  if (JSON.stringify(archive[0]) !== JSON.stringify(item))
+    archive.unshift(item);
+  archive = archive.slice(0, 6);
+  try {
+    localStorage.setItem("rs-runs", JSON.stringify(archive));
+  } catch {
+    warning = "Browser storage is full. Export your ledger.";
+  }
+}
+function ledger() {
+  return (
+    historyView() +
+    '<article><div class="row"><h2>Run comparison</h2>' +
+    action("save", "Save snapshot") +
+    "</div><p>Compare up to six recent snapshots stored in this browser. Results with different lengths or sectors have different scales.</p>" +
+    table(
+      ["Run", "Sector", "Seed", "Month", "Voltis cash", "Market profit", ""],
+      [{ c, h, mode }, ...archive].map((x, i) => [
+        i ? "#" + i : "Current",
+        x.c.sector,
+        x.c.seed,
+        x.h.length,
+        fmt(previous(x.c, x.h)[0].cash),
+        fmt(total(x.h, "profit")),
+        i ? action("restore" + (i - 1), "Open") : "",
+      ]),
+    ) +
+    "</article>"
+  );
+}
+function feed() {
+  return (
+    '<article class="feedpanel"><div class="row"><h2>Decision feed</h2><small>Latest first</small></div><div class="feed">' +
+    (h.length
+      ? h
+          .slice(-3)
+          .reverse()
+          .map((r) =>
+            r.rows
+              .map((a, i) => {
+                const before = h[r.m - 2]?.rows[i],
+                  d = before ? a.price - before.price : 0;
+                return `<section>${dot(i)}<b>M${r.m} · ${a.name}</b> <span class="badge">${a.source}</span><p>${d ? (d > 0 ? "Raised" : "Cut") : "Set"} price ${d ? "by " + cash(Math.abs(d)) + " " : ""}to ${cash(a.price)}. Sold ${a.sold} of ${a.stock}. Profit ${signed(a.profit)}. ${a.summary ? "Model focus · " + safe(a.summary) : "Goal · " + a.goal}</p></section>`;
+              })
+              .join(""),
+          )
+          .join("")
+      : "<p>Run a month to see company actions.</p>") +
+    "</div></article>"
+  );
+}
+function agentPage() {
+  return feed() + agents();
+}
+function decisionTable(stats) {
+  return table(
+    [
+      "Company",
+      "Controller",
+      "Revenue",
+      "Profit",
+      "Margin",
+      "Ending cash",
+      "Units",
+      "Loss months",
+    ],
+    stats.map((a) => [
+      a.name,
+      a.source,
+      fmt(a.revenue),
+      signed(a.profit),
+      pct(a.margin * 100),
+      fmt(a.cash),
+      a.sales,
+      a.losses,
+    ]),
+  );
+}
+function research() {
+  const cards = `<div class="split"><article><div class="row"><h2>Matched market experiment</h2>${action("test", "Run 60 trials", "primary")}</div><p>Twenty seeds, three policies per seed. Voltis faces the same rival strategies and external conditions for ${c.months} months. Only its decision policy changes.</p>${
+    results
+      ? table(
+          ["Voltis policy", "Mean profit", "Worst case", "Best outright"],
+          ["Adaptive", "Fixed", "10% discount"].map((k, i) => [
+            k,
+            fmt(Math.round(results.reduce((s, v) => s + v[i], 0) / 20)),
+            fmt(Math.min(...results.map((v) => v[i]))),
+            results.filter((v) => v.every((n, j) => i === j || n < v[i]))
+              .length + "/20",
+          ]),
+        ) +
+        "<p>Ties count as no outright win. This experiment measures numerical policies only.</p>" +
+        action("csv", "Download trials ↓")
+      : "<p>Fixed policies use a reference price or a 10% discount, constant target output and a fixed ad budget, subject to cash.</p>"
+  }</article>
+ <article><h2>Human vs model vs planner</h2><p>Control Voltis in Arena. Kairo consults Ollama and the remaining companies plan numerically. A failed model call is labelled Fallback.</p>${action("arena", "Set up Arena →")}<p>${local ? "Start Ollama on this machine first." : "Live model calls require the local project. The public site uses planners."}</p></article></div>`;
+  const trace = evidence
+    ? '<article><div class="row"><h2>Recorded model run</h2><span class="badge">' +
+      safe(evidence.history[0].rows[0].model) +
+      "</span></div><p>Six electric scooter rounds recorded locally. Voltis selected a candidate via Ollama. All competitors used numerical planning. This is a saved trace, independent of your current simulation. Plan order rotates to expose position bias. Model labels can be inaccurate.</p>" +
+      table(
+        [
+          "Month",
+          "Shock",
+          "Index",
+          "Planner rank",
+          "Model focus",
+          "Price",
+          "Profit",
+        ],
+        evidence.history.map((r) => [
+          r.m,
+          r.shock,
+          r.rows[0].pick,
+          r.rows[0].plannerRank,
+          safe(r.rows[0].summary),
+          cash(r.rows[0].price),
+          signed(r.rows[0].profit),
+        ]),
+      ) +
+      "</article>"
+    : "";
+  return (
+    cards +
+    (h.length
+      ? "<article><h2>Active run · " +
+        mode +
+        "</h2><p>Controller labels include every method used by a firm. Mixed runs cannot isolate model performance.</p>" +
+        decisionTable(summary()) +
+        "</article>"
+      : "") +
+    trace
+  );
+}
+function analytics() {
+  if (!h.length) return "<p>Play the first month to unlock analytics.</p>";
+  const stats = summary();
+  return (
+    "<article><h2>Operating performance</h2>" +
+    decisionTable(stats) +
+    '</article><div class="split"><article><h2>Buyers and fulfilment</h2>' +
+    chart(
+      [h.map((r) => r.buyers), h.map((r) => r.sold)],
+      ["Visitors", "Units sold"],
+      String,
+    ) +
+    "</article><article><h2>Promotions and overstock</h2>" +
+    table(
+      ["Firm", "Ad spend", "Surplus"],
+      stats.map((a) => [a.name, fmt(a.ads), a.waste]),
+    ) +
+    "<p>Surplus units return 75% of production cost. Margin uses net profit divided by sales revenue.</p></article></div>"
+  );
+}
+function analyze(topic = "Margin") {
+  if (!h.length) return "Run a month first.";
+  const stats = summary(),
+    k = {
+      Margin: "margin",
+      Inventory: "waste",
+      Promotion: "ads",
+      Volume: "sales",
+    }[topic];
+  const best = stats.sort((a, b) => b[k] - a[k])[0];
+  return {
+    Margin:
+      best.name +
+      " led on cumulative margin at " +
+      pct(best.margin * 100) +
+      ". Compare its pricing against lower-margin competitors before reducing prices.",
+    Inventory:
+      best.name +
+      " had the most excess inventory at " +
+      best.waste +
+      " units. Test smaller batches against demand spikes.",
+    Promotion:
+      best.name +
+      " spent the most on promotion at " +
+      fmt(best.ads) +
+      ". Compare sales with an equal-price low-spend trial.",
+    Volume:
+      best.name +
+      " sold the most units (" +
+      best.sales +
+      "). Its cumulative profit was " +
+      fmt(best.profit) +
+      ". Check whether volume compensated for the price.",
+  }[topic];
+}
+function report() {
+  if (!h.length) return "<p>Run a month before creating a report.</p>";
+  const stats = summary(),
+    worst = [...h].sort((a, b) => a.profit - b.profit)[0];
+  return `<article id="report"><div class="row"><h2>RivalScope · Market intelligence</h2><div class="actions noPrint">${action("interpret", "Model commentary")}${action("print", "Print / Save PDF", "primary")}</div></div>
+ <p>${c.sector} · Seed ${c.seed} · ${mode} · M1–M${h.length} · Opening cash ${cash(c.capital)} each</p>
+ <h3>Executive summary</h3><p>${winner()}. Market revenue reached ${cash(total(h, "revenue"))} with ${cash(total(h, "profit"))} in net profit. M${worst.m} had the lowest profit at ${fmt(worst.profit)} during ${worst.shock.toLowerCase()} conditions.</p>
+ ${decisionTable(stats)}<h3>Closing cash by month</h3>${chart(
+   rows().map((_, i) => h.map((r) => r.rows[i].cash)),
+   firms.slice(0, c.count),
+   fmt,
+ )}
+ <h3>Strategy review</h3><p>${analyze()} ${analyze("Inventory")}</p>
+ <p>${stats.map((a, i) => a.name + " · " + last().rows[i].goal + " · " + a.losses + " loss months").join(" | ")}</p>
+ ${insight ? "<p>" + safe(insight) + "</p>" : ""}
+ <h3>Limits</h3><p>Simulated Indian market. Fixed response coefficients, no debt, tax, repeat purchases or fixed overhead. Results are scenario-specific. Model classifications are separate from numerical settlement.</p></article>`;
+}
+function commandCenter() {
+  return `<div class="split"><article><span class="eyebrow plus">01 / DESIGN</span><h2>Describe your market</h2><p>Specify a supported sector, firms, months, capital and dated shocks. Review parsed settings before launching.</p><textarea id="prompt" rows="5">Simulate five competing Indian smartphone companies with ₹1 crore each for 24 months. Introduce a recession in month eight and a supply shortage in month twelve.</textarea><p id="err" class="minus"></p>${action("parse", "Review simulation →", "primary")}<hr><p>Supported sectors · Electric scooters, smartphones and running shoes. The parser recognizes specific phrases. Unspecified values use defaults. Unknown words may be ignored.</p></article>
+ <article><span class="eyebrow plus">02 / INVESTIGATE</span><h2>Ask about this run</h2><p>Ask about profit, sales, cash, inventory, share or a marketing increase.</p><textarea rows="3" id="question">${safe(question || "Why did Voltis lose market share?")}</textarea>${action("ask", "Analyze ledger")}<p id="answer">${safe(answer)}</p></article></div>`;
+}
+function ask() {
+  if (!h.length) return "Play a month first.";
+  const q = question.toLowerCase(),
+    i = Math.max(
+      0,
+      firms.slice(0, c.count).findIndex((n) => q.includes(n.toLowerCase())),
+    ),
+    a = rows()[i],
+    b = h.at(-2)?.rows[i];
+  if (/marketing|promotion|ads/.test(q) && q.includes("%")) {
+    const m = q.match(/(\d+)\s*%/);
+    if (!m) return "Specify the percent.";
+    const ads = Math.round(
+      a.ads * (1 + ((q.match(/cut|reduc|less/) ? -1 : 1) * Number(m[1])) / 100),
+    );
+    if (!legal({ ...a, ads }, last(), a.cash - a.profit))
+      return "This change exceeds the budget or gives negative spend.";
+    const moves = Object.fromEntries(
+      rows().map((x, j) => [j, { ...x, ads: j === i ? ads : x.ads }]),
+    );
+    const alt = step(c, h.slice(0, -1), moves).rows[i];
+    return (
+      "M" +
+      h.length +
+      " replay, holding rivals fixed. " +
+      a.name +
+      " would spend " +
+      cash(ads) +
+      " and earn " +
+      cash(alt.profit) +
+      " compared with " +
+      cash(a.profit) +
+      "."
+    );
+  }
+  if (/share|why/.test(q))
+    return b
+      ? a.name +
+          " share moved from " +
+          pct(b.share) +
+          " to " +
+          pct(a.share) +
+          ". Its sales moved from " +
+          b.sold +
+          " to " +
+          a.sold +
+          " while total sales moved from " +
+          h.at(-2).sold +
+          " to " +
+          last().sold +
+          ". Price moved from " +
+          cash(b.price) +
+          " to " +
+          cash(a.price) +
+          ". Use the scenario lab to test causation."
+      : "Two months are required.";
+  if (/profit|winning/.test(q))
+    return (
+      winner() +
+      ". With equal starting cash, the cash leader also has the highest cumulative profit of " +
+      fmt(Math.max(...summary().map((x) => x.profit))) +
+      "."
+    );
+  if (/cash|run out/.test(q)) {
+    const t = [...rows()].sort((a, b) => a.cash - b.cash)[0];
+    return (
+      t.name +
+      " has the lowest cash at " +
+      cash(t.cash) +
+      ". This alone cannot predict insolvency."
+    );
+  }
+  if (/sales|volume/.test(q)) return analyze("Volume");
+  if (/inventory|stock/.test(q)) return analyze("Inventory");
+  if (/promotion|marketing/.test(q)) return analyze("Promotion");
+  return "Try “Which company made the most profit?” or “Increase Flux marketing by 20%”.";
+}
+async function act(id) {
+  if (id === "parse") {
+    try {
+      setup(command($("prompt").value, defaults));
+    } catch (e) {
+      $("err").textContent = e.message;
+    }
+    return;
+  }
+  if (id === "ask") {
+    question = $("question").value;
+    answer = ask();
+    $("answer").textContent = answer;
+    return;
+  }
+  if (id === "print") {
+    running = false;
+    render();
+    window.print();
+    return;
+  }
+  if (id === "interpret") {
+    running = false;
+    busy = true;
+    insight = "Selecting review topic…";
+    render();
+    try {
+      if (!local) throw Error();
+      const res = await fetch("/analyst", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          question: "Select the most important topic to investigate",
+          performance: summary(),
+        }),
+      });
+      if (!res.ok) throw Error();
+      const out = await res.json();
+      insight =
+        out.model + " selected " + out.answer + ". " + analyze(out.answer);
+    } catch {
+      insight =
+        "Live Ollama unavailable. Numerical review · " + analyze("Promotion");
+    }
+    busy = false;
+  }
+  if (id === "save") {
+    archiveRun();
+    warning = "Snapshot saved for this browser session.";
+  }
+  if (id.startsWith("restore")) {
+    const saved = structuredClone(archive[+id.slice(7)]);
+    archiveRun();
+    ({ c, h, mode, demo } = saved);
+    results = null;
+    page = 0;
+    insight = "";
+    warning = "";
+    answer = "";
+    save();
+  }
+  if (id === "test") {
+    results = tournament(c);
+  }
+  if (id === "csv") {
+    const csv = [
+      "seed,adaptive,fixed,discount",
+      ...results.map((v, i) =>
+        [1 + ((c.seed + i - 1) % 99999), ...v].join(","),
+      ),
+    ].join("\n");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+    a.download = "policies.csv";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+  }
+  if (id === "arena" || id === "founder") {
+    setup();
+    $("mode").value = id === "arena" ? "Arena" : "Founder";
+    $("mode").onchange();
+    return;
+  }
+  if (id === "lab") page = 2;
+  if (id === "research") page = 4;
+  running = false;
+  render();
+}
+$("full").onclick = async () => {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await document.documentElement.requestFullscreen();
+  } catch {
+    warning = "Full screen unavailable here. Open in your browser.";
+    render();
+  }
+};
+document.onfullscreenchange = render;
+$("menu").onclick = () => document.body.classList.toggle("collapsed");
 render();

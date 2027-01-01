@@ -3,7 +3,13 @@ const source = (path) => read(path, "utf8");
 const code =
   source("market.js").replace(/^export /gm, "") +
   "\n" +
-  source("ui.js").replace(/^import [\s\S]*?from ["']\.\/market.js["'];?/, "");
+  ["evidence.js", "research.js", "ui.js"]
+    .map((path) =>
+      source(path)
+        .replace(/^import [\s\S]*?from ["'][^"']+["'];?/gm, "")
+        .replace(/^export /gm, ""),
+    )
+    .join("\n");
 const html = source("index.html")
   .replace(
     /<link[^>]*style.css[^>]*>/,

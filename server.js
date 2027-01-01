@@ -2,34 +2,11 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 const port = Number(process.env.PORT || 4173);
-const model = process.env.OLLAMA_MODEL || "llama3.2:3b";
-export async function choose(input, request = fetch) {
-  const prompt =
-    'You manage one company in a fictional competitive market. Select a feasible plan that fits the stated goal given recent performance, competitor prices and current costs. Consider future brand benefits and liquidity. Return only JSON {"pick":0,"summary":"short business justification"}. pick is a zero-based index into options. ' +
-    JSON.stringify(input);
-  const response = await request("http://127.0.0.1:11434/api/generate", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      model,
-      prompt,
-      stream: false,
-      format: "json",
-      options: { temperature: 0, num_predict: 140 },
-    }),
-    signal: AbortSignal.timeout(60000),
-  });
-  if (!response.ok) throw Error("Model unavailable");
-  const { pick, summary } = JSON.parse((await response.json()).response);
-  if (
-    !Number.isInteger(pick) ||
-    !input.options[pick] ||
-    typeof summary !== "string"
-  )
-    throw Error("Invalid selection");
-  return { pick, summary: summary.slice(0, 220) };
-}
+import { choose, analyst } from "./agent.js";
+export { choose };
 const files = {
+  "/research.js": "research.js",
+  "/evidence.js": "evidence.js",
   "/": "index.html",
   "/market.js": "market.js",
   "/ui.js": "ui.js",
@@ -45,7 +22,7 @@ export const server = createServer(async (req, res) => {
       return;
     }
     if (
-      req.url === "/decide" &&
+      ["/decide", "/analyst"].includes(req.url) &&
       req.method === "POST" &&
       req.headers.origin === "http://" + req.headers.host &&
       req.headers["content-type"] === "application/json"
@@ -55,7 +32,9 @@ export const server = createServer(async (req, res) => {
         text += chunk;
         if (text.length > 12000) throw Error("Input too large");
       }
-      const result = await choose(JSON.parse(text));
+      const result = await (req.url === "/decide" ? choose : analyst)(
+        JSON.parse(text),
+      );
       res
         .writeHead(200, { "Content-Type": "application/json" })
         .end(JSON.stringify(result));
@@ -81,6 +60,8 @@ export const server = createServer(async (req, res) => {
   }
 });
 if (process.argv[1] === fileURLToPath(import.meta.url))
-  server.listen(port, "127.0.0.1", () =>
-    console.log("RivalScope at http://127.0.0.1:" + port),
+  server.listen(
+    port,
+    process.env.CONTAINER === "1" ? "0.0.0.0" : "127.0.0.1",
+    () => console.log("RivalScope at http://127.0.0.1:" + port),
   );

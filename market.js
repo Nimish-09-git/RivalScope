@@ -49,6 +49,18 @@ export function validate(c) {
     c.seed > 99999
   )
     throw Error("Check scenario settings");
+  if (
+    c.profiles &&
+    (c.profiles.length !== c.count ||
+      c.profiles.some(
+        (p) =>
+          !goals.includes(p.goal) ||
+          [p.risk, p.aggression].some(
+            (v) => !Number.isInteger(v) || v < 0 || v > 100,
+          ),
+      ))
+  )
+    throw Error("Invalid strategy");
   for (const [m, name] of Object.entries(c.events))
     if (
       !Object.hasOwn(shocks, name) ||
@@ -69,7 +81,8 @@ function random(seed) {
 export function environment(c, m) {
   const [base, unit, traffic] = sectors[c.sector],
     rnd = random(c.seed * 997 + m * 79313);
-  const shock = c.events[m] || (rnd() < 0.12 ? "Demand surge" : "Stable");
+  const eventRoll = rnd();
+  const shock = c.events[m] || (eventRoll < 0.12 ? "Demand surge" : "Stable");
   const [d, k] = shocks[shock];
   return {
     m,
@@ -90,18 +103,16 @@ function strength(a, e) {
 export function previous(c, h) {
   return (
     h.at(-1)?.rows ||
-    firms
-      .slice(0, c.count)
-      .map((name, i) => ({
-        name,
-        cash: c.capital,
-        brand: 0,
-        price: sectors[c.sector][0],
-        stock: 1,
-        ads: 0,
-        share: 100 / c.count,
-        profit: 0,
-      }))
+    firms.slice(0, c.count).map((name, i) => ({
+      name,
+      cash: c.capital,
+      brand: 0,
+      price: sectors[c.sector][0],
+      stock: 1,
+      ads: 0,
+      share: 100 / c.count,
+      profit: 0,
+    }))
   );
 }
 export function legal(a, e, cash) {
@@ -168,7 +179,12 @@ export function settle(c, h, e, moves) {
 export function plan(c, h, e, i) {
   const old = previous(c, h),
     me = old[i],
-    goal = goals[i % 5],
+    profile = c.profiles?.[i] || {
+      risk: 50,
+      aggression: 50,
+      goal: goals[i % 5],
+    },
+    goal = profile.goal,
     memory = h.slice(-3);
   const rivals = old
     .map((a, j) => ({
@@ -200,6 +216,7 @@ export function plan(c, h, e, i) {
         Math.floor((me.cash - ads) / e.cost),
         Math.round(
           expected *
+            (0.8 + 0.004 * profile.risk) *
             (goal === "Defensive" ? 0.8 : goal === "Volume" ? 1.08 : 0.98),
         ),
       );
@@ -211,6 +228,7 @@ export function plan(c, h, e, i) {
         Math.ceil((stock - units) * e.cost * 0.25);
       const score =
         projected +
+        (profile.aggression - 50) * 0.004 * units * e.base +
         {
           Balanced: 0.04 * units * e.base,
           Volume: 0.22 * units * e.base,
