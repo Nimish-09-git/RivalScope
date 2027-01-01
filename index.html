@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>RivalScope · Strategy lab</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header>
+      <div class="top">
+        <strong class="logo"
+          ><svg width="32" height="32" viewBox="0 0 32 32">
+            <path fill="#acf78c" d="M0 27 12 4h8L8 27zm12 0L24 4h8L20 27z" />
+            <path fill="#fafafa" d="m22 27 5-9 5 9z" /></svg
+          >RivalScope</strong
+        >
+        <nav id="nav"></nav>
+        <button id="setup">＋ New simulation</button>
+      </div>
+    </header>
+    <main>
+      <div class="heading">
+        <div>
+          <div class="eyebrow" id="meta"></div>
+          <h1 id="title"></h1>
+        </div>
+        <div class="actions">
+          <button id="export">↓ Export</button><button id="next">Step +1</button
+          ><button class="primary" id="run">Run</button>
+        </div>
+      </div>
+      <div id="clock"></div>
+      <div id="content"></div>
+      <footer>
+        <span>RivalScope &nbsp; / &nbsp; Synthetic Indian market · INR</span
+        ><button id="method">Model & assumptions ↗</button>
+      </footer>
+    </main>
+    <dialog id="modal">
+      <div class="row">
+        <h2 id="modalTitle"></h2>
+        <button id="close" aria-label="Close">✕</button>
+      </div>
+      <div id="body"></div>
+    </dialog>
+    <script type="module" src="ui.js"></script>
+  </body>
+</html>
