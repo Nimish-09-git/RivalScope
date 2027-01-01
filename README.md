@@ -15,6 +15,8 @@ A market simulator for comparing human decisions, language-model choices and num
 3. Open **Research** and run 60 trials. Does discounting still help when external conditions change?
 4. Check **Agents** for the decisions behind the result and **Reports** for a printable brief.
 
+**Same-device multiplayer** · Choose New simulation → Duel. Pass the device between two players. Both firms decide from the same public information and settle simultaneously. In Arena and Ollama runs, the local model can also select a market news topic. All headline figures come from settled accounts.
+
 The hosted app runs in your browser. It includes a recorded Qwen experiment. Live model inference runs on your machine with Ollama. The UI identifies numerical fallbacks.
 
 ## Local setup

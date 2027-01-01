@@ -112,10 +112,10 @@ try {
 function dialog(title, html) {
   running = false;
   $("next").disabled =
-    busy || finished() || ["Arena", "Founder"].includes(mode);
+    busy || finished() || ["Arena", "Founder", "Duel"].includes(mode);
   $("run").textContent = finished()
     ? "New run"
-    : ["Founder", "Arena"].includes(mode)
+    : ["Founder", "Arena", "Duel"].includes(mode)
       ? "Set decision"
       : "▶ Run";
   $("modalTitle").textContent = title;
@@ -373,30 +373,39 @@ function brief() {
     top = [...a.rows].sort((x, y) => y.profit - x.profit)[0];
   const lead = [...a.rows].sort((x, y) => y.share - x.share)[0];
   const wasted = a.rows.reduce((n, t) => n + t.stock - t.sold, 0);
-  return [
+  return (
+    (a.headline
+      ? "<section>" +
+        dot(3) +
+        "<b>Model bulletin</b><p>" +
+        safe(a.headline) +
+        "</p></section>"
+      : "") +
     [
-      a.sold ? lead.name + " leads on volume" : "No units sold",
-      a.sold
-        ? pct(lead.share) + " of sales at " + cash(lead.price) + " per unit."
-        : "Try raising the starting capital.",
-    ],
-    [
-      top.name + " · highest profit",
-      fmt(top.profit) + " after production, promotion and stock recovery.",
-    ],
-    [
-      a.shock + " · " + a.buyers + " buyers",
-      wasted +
-        " surplus units liquidated. " +
-        (a.buyers - a.sold) +
-        " visitors left without buying.",
-    ],
-  ]
-    .map(
-      ([k, v], i) =>
-        "<section>" + dot(i) + "<b>" + k + "</b><p>" + v + "</p></section>",
-    )
-    .join("");
+      [
+        a.sold ? lead.name + " leads on volume" : "No units sold",
+        a.sold
+          ? pct(lead.share) + " of sales at " + cash(lead.price) + " per unit."
+          : "Try raising the starting capital.",
+      ],
+      [
+        top.name + " · highest profit",
+        fmt(top.profit) + " after production, promotion and stock recovery.",
+      ],
+      [
+        a.shock + " · " + a.buyers + " buyers",
+        wasted +
+          " surplus units liquidated. " +
+          (a.buyers - a.sold) +
+          " visitors left without buying.",
+      ],
+    ]
+      .map(
+        ([k, v], i) =>
+          "<section>" + dot(i) + "<b>" + k + "</b><p>" + v + "</p></section>",
+      )
+      .join("")
+  );
 }
 function agents() {
   const e = finished() ? last() : environment(c, h.length + 1);
@@ -639,11 +648,14 @@ function render() {
       ? "New run"
       : running
         ? "Ⅱ Pause"
-        : ["Founder", "Arena"].includes(mode)
+        : ["Founder", "Arena", "Duel"].includes(mode)
           ? "Set decision"
           : "▶ Run";
   $("next").disabled =
-    busy || finished() || running || ["Founder", "Arena"].includes(mode);
+    busy ||
+    finished() ||
+    running ||
+    ["Founder", "Arena", "Duel"].includes(mode);
   $("setup").disabled = busy;
   $("run").disabled = busy;
   $("content").innerHTML =
@@ -728,7 +740,7 @@ function setup(initial) {
  <label>Industry<select id="industry">${opts(Object.keys(sectors), base.sector)}</select></label>
  <div class="row"><label>Companies<input id="count" type="number" min="5" max="10" value="${base.count}" required></label><label>Months<input id="months" type="number" min="3" max="36" value="${base.months}" required></label></div>
  <div class="row"><label>Capital per firm · ₹ lakh<input id="money" type="number" min="10" max="1000" step=".01" value="${base.capital / 1e5}" required></label><label>Seed<input id="seed" type="number" min="1" max="99999" value="${base.seed}" required></label></div>
- <label>Control<select id="mode">${opts(["Observer", "Founder", "Arena", "Ollama"], mode)}</select></label><p id="explain"></p>
+ <label>Control<select id="mode">${opts(["Observer", "Founder", "Duel", "Arena", "Ollama"], mode)}</select></label><p id="explain"></p>
  <h3>Scheduled events</h3><div id="calendar"></div><button type="button" id="addEvent">+ Schedule event</button>
  <details><summary>Company goals, risk and aggression</summary><div id="profiles"></div></details>
  <p class="minus" id="error"></p><button class="primary">Start simulation</button></form>`,
@@ -736,6 +748,7 @@ function setup(initial) {
   const showMode = () => {
     $("explain").textContent = {
       Observer: "Watch all firms adapt automatically.",
+      Duel: "Two people share this device. Voltis goes first, then Kairo. Both orders settle together. Closing the handoff cancels both orders.",
       Founder: "Set price, stock and promotion for Voltis each month.",
       Arena:
         "Run Voltis against a language model at Kairo and autonomous planners. Without the local server, Kairo uses a labelled fallback.",
@@ -813,12 +826,12 @@ function setup(initial) {
     }
   };
 }
-function founder() {
+function founder(player = 0, first = null) {
   const e = environment(c, h.length + 1),
-    me = rows()[0],
-    a = plan(c, h, e, 0).options[0];
+    me = rows()[player],
+    a = plan(c, h, e, player).options[0];
   dialog(
-    "Voltis · M" + e.m,
+    firms[player] + " · M" + e.m,
     "<p>" +
       e.shock +
       " · " +
@@ -843,7 +856,7 @@ function founder() {
     price: +$("price").value,
     stock: +$("stock").value,
     ads: +$("ads").value,
-    source: "Founder",
+    source: mode === "Duel" ? "Player " + (player + 1) : "Founder",
     expected: 0,
   });
   $("move").oninput = () => {
@@ -857,7 +870,18 @@ function founder() {
     const a = read();
     if (!legal(a, e, me.cash)) return;
     $("modal").close();
-    advance({ 0: a });
+    if (mode === "Duel" && player === 0) {
+      dialog(
+        "Pass the device to Player 2",
+        '<p>The first order is hidden. Kairo will now choose using the same starting conditions. Closing this window cancels both orders.</p><button class="primary wide" id="handoff">Ready for Kairo</button>',
+      );
+      $("handoff").onclick = () => {
+        $("modal").close();
+        founder(1, a);
+      };
+      return;
+    }
+    advance(player ? { 0: first, 1: a } : { 0: a });
   };
 }
 async function advance(overrides = {}) {
@@ -898,7 +922,53 @@ async function advance(overrides = {}) {
   }
   insight = "";
   answer = "";
-  h.push(step(c, h, overrides));
+  const settled = step(c, h, overrides);
+  if (settled.rows.some((x) => x.source === "Ollama")) {
+    busy = true;
+    render();
+    try {
+      const r = await fetch("/analyst", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          question: "Pick a headline topic",
+          market: settled.shock,
+          performance: settled.rows.map(
+            ({ name, profit, sold, stock, ads }) => ({
+              name,
+              profit,
+              sold,
+              stock,
+              ads,
+            }),
+          ),
+        }),
+      });
+      if (!r.ok) throw Error();
+      const { answer: topic } = await r.json();
+      const facts = settled.rows.map((x) => ({
+        name: x.name,
+        Margin: x.profit,
+        Promotion: x.ads,
+        Inventory: x.stock - x.sold,
+        Volume: x.sold,
+      }));
+      const winner = facts.sort((a, b) => b[topic] - a[topic])[0];
+      settled.headline =
+        winner.name +
+        {
+          Margin: " posts the highest profit at " + cash(winner.Margin),
+          Promotion: " tops promotion spend at " + cash(winner.Promotion),
+          Inventory: " records the most surplus units at " + winner.Inventory,
+          Volume: " leads sales at " + winner.Volume + " units",
+        }[topic] +
+        ".";
+    } catch {
+      settled.headline = null;
+    }
+    busy = false;
+  }
+  h.push(settled);
   if (finished()) {
     running = false;
     archiveRun();
@@ -916,7 +986,7 @@ function loop() {
 }
 $("run").onclick = () => {
   if (finished()) return setup();
-  if (["Founder", "Arena"].includes(mode)) return founder();
+  if (["Founder", "Arena", "Duel"].includes(mode)) return founder();
   running = !running;
   render();
   loop();
@@ -1200,7 +1270,7 @@ function report() {
 }
 function commandCenter() {
   return `<div class="split"><article><span class="eyebrow plus">01 / DESIGN</span><h2>Describe your market</h2><p>Specify a supported sector, firms, months, capital and dated shocks. Review parsed settings before launching.</p><textarea id="prompt" rows="5">Simulate five competing Indian smartphone companies with ₹1 crore each for 24 months. Introduce a recession in month eight and a supply shortage in month twelve.</textarea><p id="err" class="minus"></p>${action("parse", "Review simulation →", "primary")}<hr><p>Supported sectors · Electric scooters, smartphones and running shoes. The parser recognizes specific phrases. Unspecified values use defaults. Unknown words may be ignored.</p></article>
- <article><span class="eyebrow plus">02 / INVESTIGATE</span><h2>Ask about this run</h2><p>Ask about profit, sales, cash, inventory, share or a marketing increase.</p><textarea rows="3" id="question">${safe(question || "Why did Voltis lose market share?")}</textarea>${action("ask", "Analyze ledger")}<p id="answer">${safe(answer)}</p></article></div>`;
+ <article><span class="eyebrow plus">02 / INVESTIGATE</span><h2>Ask about this run</h2><p>Ask about profit, sales, cash, inventory, share or a marketing increase.</p><textarea rows="3" id="question">${safe(question || "How did Voltis market share change?")}</textarea>${action("ask", "Analyze ledger")}<p id="answer">${safe(answer)}</p></article></div>`;
 }
 function ask() {
   if (!h.length) return "Play a month first.";

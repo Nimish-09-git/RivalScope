@@ -4,6 +4,8 @@
 
 Open the command centre and try “five smartphone companies, ₹1 crore each for 24 months, recession in month eight and supply shortage in month twelve”. Review the parsed settings. Phrases outside the supported grammar may be ignored. Set goals, risk and aggression in the expandable company controls. Risk adjusts the fraction of projected demand produced. Aggression changes the utility assigned to each unit sold.
 
+**Duel** lets two people share one device. Player one submits a hidden Voltis order. Hand the device to player two for Kairo. Closing either dialog discards both pending orders. This is a casual local game with no adversarial privacy guarantees.
+
 **Observer** runs all companies. **Founder** lets you run Voltis. **Arena** mixes one human, one LLM and numerical planners. **Ollama** dispatches two distinct model decisions. Only the local server can contact Ollama. Examine the controller column before comparing mixed runs. Browser storage holds the active ledger and up to six previous snapshots. Export JSON to keep the full ledger. Reports use the browser print dialog to save a PDF.
 
 ![Pricing alternatives](scenario.png)
