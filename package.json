@@ -1,0 +1,16 @@
+{
+  "name": "rivalscope",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Competitive market experiments with adaptive agents",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test",
+    "benchmark": "node benchmark.js",
+    "build": "node build.js"
+  }
+}
